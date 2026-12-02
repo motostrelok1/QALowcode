@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "QA Recorder & Playback",
-  "version": "0.4.0",
-  "description": "Запись и воспроизведение QA-сценариев (этапы 1–4: запись, панель, плеер, хранилище)",
+  "version": "0.5.0",
+  "description": "Запись и воспроизведение QA-сценариев (этапы 1–4, 5a–5e: полный цикл записи и прогона)",
   "permissions": ["sidePanel", "storage", "tabs"],
   "host_permissions": ["http://*/*", "https://*/*"],
   "background": {

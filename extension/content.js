@@ -236,9 +236,42 @@
     };
   }
 
+  // Последний снятый кадр «при записи» — прикрепляется к следующему шагу (п. 6.6)
+  let pendingShotId = null;
+  let pendingShotAt = 0;
+
   function sendStep(step) {
+    if (pendingShotId && Date.now() - pendingShotAt < 3000) {
+      step.screenshot = { id: pendingShotId };
+      pendingShotId = null;
+    }
     chrome.runtime.sendMessage({ type: 'qa:step', step }).catch(() => {});
   }
+
+  // Кадр снимается на mousedown — до того, как страница отреагировала на клик (п. 6.6)
+  document.addEventListener(
+    'mousedown',
+    (e) => {
+      if (!recording || playing) return;
+      const el = interactiveElement(e.target);
+      if (!el) return;
+      const r = el.getBoundingClientRect();
+      chrome.runtime
+        .sendMessage({
+          type: 'qa:screenshot',
+          rect: { x: r.x - 8, y: r.y - 8, w: r.width + 16, h: r.height + 16 },
+          dpr: window.devicePixelRatio || 1,
+        })
+        .then((resp) => {
+          if (resp && resp.ok) {
+            pendingShotId = resp.screenshot_id;
+            pendingShotAt = Date.now();
+          }
+        })
+        .catch(() => {});
+    },
+    true
+  );
 
   // ---------- цепочки меню (этап 5b, п. 6.3) ----------
 

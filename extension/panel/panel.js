@@ -172,6 +172,27 @@ function deleteStep(id) {
 
 // ---------- рендер: карточка шага ----------
 
+// Миниатюра скриншота из IndexedDB (этап 5e); клик — полный размер в новой вкладке
+function addThumb(container, shotId, caption) {
+  qaGetScreenshot(shotId)
+    .then((doc) => {
+      if (!doc) return;
+      const url = URL.createObjectURL(doc.blob);
+      const wrap = document.createElement('div');
+      wrap.className = 'thumb';
+      const img = document.createElement('img');
+      img.src = url;
+      img.title = caption + ' — клик: полный размер';
+      img.addEventListener('click', () => window.open(url, '_blank'));
+      const cap = document.createElement('span');
+      cap.textContent = caption;
+      wrap.appendChild(img);
+      wrap.appendChild(cap);
+      container.appendChild(wrap);
+    })
+    .catch(() => {});
+}
+
 function candidateText(c) {
   if (c.kind === 'text' || c.kind === 'role_text') {
     return `${c.kind}${c.role ? `[${c.role}]` : ''}: "${c.text_norm}"`;
@@ -222,6 +243,15 @@ function renderCard(s) {
   } else {
     ar.style.display = 'none';
   }
+
+  // Миниатюры (этап 5e): кадр «при записи» и кадр «сейчас» из прогона
+  const shots = $('#card-shots');
+  shots.innerHTML = '';
+  const hasRecorded = s.screenshot && s.screenshot.id;
+  const hasCurrent = !!s.current_screenshot_id;
+  shots.style.display = hasRecorded || hasCurrent ? '' : 'none';
+  if (hasRecorded) addThumb(shots, s.screenshot.id, 'при записи');
+  if (hasCurrent) addThumb(shots, s.current_screenshot_id, 'сейчас');
 
   // Поле value — для шагов ввода (input/type) или уже заполненных
   const vr = $('#card-value-row');
@@ -625,6 +655,15 @@ chrome.runtime.onMessage.addListener((msg) => {
       `${r.status === 'ok' ? '🟢' : '🔴'} ${lbl} — резолв ${r.resolve_ms} мс` +
         (r.reason ? `, причина: ${r.reason}` : '')
     );
+  }
+
+  // Кадр «сейчас» из прогона (п. 7.3): привязать к шагу и перерисовать карточку
+  if (msg.type === 'qa:panel-step-screenshot') {
+    const s = steps.find((x) => x.step_id === msg.step_id);
+    if (s) {
+      s.current_screenshot_id = msg.screenshot_id;
+      if (selectedId === s.step_id) renderCard(s);
+    }
   }
 
   // Финал прогона: итоговая сводка (п. 7.5, 8.5) — в шапке над списком и в логе

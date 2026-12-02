@@ -223,3 +223,16 @@ button:disabled { opacity: .5; cursor: default; }
 #run-summary.hidden { display: none; }
 
 #step-list .phase { flex-shrink: 0; font-size: 11px; }
+
+/* --- этап 5e: миниатюры скриншотов --- */
+
+#card-shots { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+
+.thumb { display: flex; flex-direction: column; gap: 2px; max-width: 45%; }
+.thumb img {
+  max-width: 100%;
+  border: 1px solid #e5e6ea;
+  border-radius: 4px;
+  cursor: zoom-in;
+}
+.thumb span { font-size: 10px; color: #8b8f98; }

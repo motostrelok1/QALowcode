@@ -118,3 +118,26 @@ async function qaGetLastRun(testId) {
   const runs = await qaListRunsForTest(testId);
   return runs[0] || null;
 }
+
+// --- скриншоты (этап 5e): blob отдельно от документа теста, по ссылке ---
+
+async function qaPutScreenshot(doc) {
+  const db = await qaOpenDB();
+  const tx = db.transaction('screenshots', 'readwrite');
+  tx.objectStore('screenshots').put(doc);
+  return qaDone(db, tx, doc);
+}
+
+async function qaGetScreenshot(id) {
+  const db = await qaOpenDB();
+  const tx = db.transaction('screenshots', 'readonly');
+  const req = tx.objectStore('screenshots').get(id);
+  return qaDone(
+    db,
+    tx,
+    await new Promise((res, rej) => {
+      req.onsuccess = () => res(req.result || null);
+      req.onerror = () => rej(req.error);
+    })
+  );
+}

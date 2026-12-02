@@ -1,9 +1,38 @@
 // Background Service Worker — релей, буфер, черновик теста (этап 2),
-// коллектор прогонов и запись в IndexedDB (этап 4).
+// коллектор прогонов и запись в IndexedDB (этап 4), скриншоты (этап 5e).
 
 importScripts('db.js');
 
 const stateByTab = new Map(); // tabId -> { recording, paused, test, currentRun }
+
+// Лимит captureVisibleTab ~2 вызова/сек (п. 6.6): дросселируем, кадр допустимо пропустить
+let lastCaptureAt = 0;
+
+// Обрезка кадра по CSS-координатам элемента с учётом devicePixelRatio (HiDPI)
+async function cropDataUrl(dataUrl, rect, dpr) {
+  const blob = await (await fetch(dataUrl)).blob();
+  const bmp = await createImageBitmap(blob);
+  const x = Math.max(0, Math.round(rect.x * dpr));
+  const y = Math.max(0, Math.round(rect.y * dpr));
+  const w = Math.min(bmp.width - x, Math.max(1, Math.round(rect.w * dpr)));
+  const h = Math.min(bmp.height - y, Math.max(1, Math.round(rect.h * dpr)));
+  const canvas = new OffscreenCanvas(w, h);
+  const ctx = canvas.getContext('2d');
+  ctx.drawImage(bmp, x, y, w, h, 0, 0, w, h);
+  return canvas.convertToBlob({ type: 'image/jpeg', quality: 0.8 });
+}
+
+// Снять кадр и сохранить blob в IndexedDB; вернуть screenshot_id или null (дроссель)
+async function captureShot(tab, rect, dpr) {
+  const now = Date.now();
+  if (now - lastCaptureAt < 500) return null;
+  lastCaptureAt = now;
+  const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'jpeg', quality: 60 });
+  const blob = rect ? await cropDataUrl(dataUrl, rect, dpr || 1) : await (await fetch(dataUrl)).blob();
+  const id = crypto.randomUUID();
+  await qaPutScreenshot({ screenshot_id: id, blob, created_at: new Date().toISOString() });
+  return id;
+}
 
 function tabState(tabId) {
   if (!stateByTab.has(tabId)) {
@@ -43,6 +72,14 @@ chrome.tabs.onRemoved.addListener((tabId) => stateByTab.delete(tabId));
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   // --- от content script ---
+  if (msg.type === 'qa:screenshot' && sender.tab) {
+    // Кадр «при записи» (п. 6.6): обрезанный по элементу с отступом ~8 px
+    captureShot(sender.tab, msg.rect, msg.dpr)
+      .then((id) => sendResponse(id ? { ok: true, screenshot_id: id } : { ok: false, reason: 'throttled' }))
+      .catch((err) => sendResponse({ ok: false, reason: String(err) }));
+    return true;
+  }
+
   if (msg.type === 'qa:step' && sender.tab) {
     const st = tabState(sender.tab.id);
     if (effectiveRecording(st)) {
@@ -158,6 +195,18 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     const st = tabState(sender.tab.id);
     if (st.currentRun) st.currentRun.results.push(msg.result);
     chrome.runtime.sendMessage({ type: 'qa:panel-step-result', result: msg.result }).catch(() => {});
+    // Кадр «сейчас» (п. 7.3): для проваленных и ре-резолвленных шагов — вся видимая область
+    if (msg.result.status === 'fail' || msg.result.phase === 're_resolve') {
+      captureShot(sender.tab, null, 1)
+        .then((id) => {
+          if (id) {
+            chrome.runtime
+              .sendMessage({ type: 'qa:panel-step-screenshot', step_id: msg.result.step_id, screenshot_id: id })
+              .catch(() => {});
+          }
+        })
+        .catch(() => {});
+    }
     sendResponse({ ok: true });
     return true;
   }
