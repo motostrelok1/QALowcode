@@ -1,10 +1,11 @@
-// QA Recorder — Side Panel (этап 2: список и карточка + этап 3: запуск теста, лог прогона)
-// Покрывает п. 8.1, базовую часть п. 8.3, п. 7.3–7.4 спецификации v0.5.
+// QA Recorder — Side Panel
+// этап 2: список и карточка; этап 3: запуск и лог; этап 4: хранилище, список тестов, импорт/экспорт.
 
 const $ = (sel) => document.querySelector(sel);
 
-// ---------- модель теста (живёт в панели, зеркалится в background) ----------
+// ---------- модель теста (живёт в панели, зеркалится в background и IndexedDB) ----------
 
+let testId = null;
 let testName = 'Новый тест';
 let steps = [];
 let recording = false;
@@ -12,6 +13,9 @@ let paused = false;
 let running = false;
 let selectedId = null;
 let syncTimer = null;
+
+const FORMAT_VERSION = '0.2';
+const SUPPORTED_VERSIONS = ['0.1', '0.2'];
 
 const ACTION_ICON = { click: '🖱', hover: '👆', input: '⌨', type: '⌨', wait: '⏳', assert: '✔' };
 const iconOf = (a) => ACTION_ICON[a] || '•';
@@ -27,15 +31,20 @@ function renumber() {
   });
 }
 
-// Отправка черновика в background с задержкой (чтобы не слать на каждую клавишу)
+function testDoc() {
+  return { test_id: testId, name: testName, steps, updated_at: new Date().toISOString() };
+}
+
+// Синк в background + автосохранение в IndexedDB (этап 4), с задержкой от спама клавиш
 function scheduleSync() {
   clearTimeout(syncTimer);
   syncTimer = setTimeout(() => {
-    send({ type: 'qa:panel-sync-test', name: testName, steps });
+    send({ type: 'qa:panel-sync-test', test_id: testId, name: testName, steps });
+    qaPutTest(testDoc()).catch((err) => logLine('⚠ Ошибка сохранения: ' + err));
   }, 300);
 }
 
-// ---------- рендер: список ----------
+// ---------- рендер: список шагов ----------
 
 function renderList() {
   const ul = $('#step-list');
@@ -113,7 +122,7 @@ function deleteStep(id) {
   scheduleSync();
 }
 
-// ---------- рендер: карточка ----------
+// ---------- рендер: карточка шага ----------
 
 function candidateText(c) {
   if (c.kind === 'text' || c.kind === 'role_text') {
@@ -238,6 +247,172 @@ function renderCard(s) {
   $('#btn-delete-step').onclick = () => deleteStep(s.step_id);
 }
 
+// ---------- рендер: список тестов (этап 4) ----------
+
+async function renderTestList() {
+  const ul = $('#test-list');
+  ul.innerHTML = '';
+  let tests = [];
+  try {
+    tests = await qaListTests();
+  } catch (err) {
+    ul.innerHTML = '<li class="muted">Ошибка чтения хранилища</li>';
+    return;
+  }
+  if (!tests.length) {
+    ul.innerHTML = '<li class="muted">Пока нет сохранённых тестов</li>';
+    return;
+  }
+
+  for (const t of tests) {
+    const li = document.createElement('li');
+    if (t.test_id === testId) li.classList.add('current');
+
+    const lastRun = await qaGetLastRun(t.test_id).catch(() => null);
+    const runLine = lastRun
+      ? `Прогон: ${lastRun.summary.passed}/${lastRun.summary.total}, ${new Date(lastRun.started_at).toLocaleString('ru-RU')}`
+      : 'Прогонов не было';
+
+    li.innerHTML =
+      `<div class="tl-main"><span class="tl-name"></span>` +
+      `<span class="tl-meta">${(t.steps || []).length} шагов · ${runLine}</span></div>` +
+      `<div class="tl-actions"></div>`;
+    li.querySelector('.tl-name').textContent = t.name || 'Без имени';
+
+    const actions = li.querySelector('.tl-actions');
+    const mkBtn = (text, title, fn) => {
+      const b = document.createElement('button');
+      b.textContent = text;
+      b.title = title;
+      b.addEventListener('click', fn);
+      actions.appendChild(b);
+    };
+
+    mkBtn('Открыть', 'Открыть тест в редакторе', () => openTest(t));
+    mkBtn('Копия', 'Дублировать тест', async () => {
+      const copy = { ...t, test_id: crypto.randomUUID(), name: (t.name || 'Тест') + ' (копия)' };
+      await qaPutTest(copy);
+      renderTestList();
+    });
+    mkBtn('JSON', 'Экспорт этого теста', () => exportTests([t], t.name));
+    mkBtn('Удалить', 'Удалить тест и его прогоны', async () => {
+      if (!confirm(`Удалить тест «${t.name}» вместе с историей прогонов?`)) return;
+      await qaDeleteTest(t.test_id);
+      if (t.test_id === testId) resetToNewTest();
+      renderTestList();
+    });
+    // Просмотр последнего прогона (п. 7.5): результат каждого шага — в лог
+    if (lastRun) {
+      mkBtn('Лог', 'Показать результат последнего прогона', () => {
+        logLine(`Прогон ${new Date(lastRun.started_at).toLocaleString('ru-RU')}: ${lastRun.summary.passed}/${lastRun.summary.total}`);
+        for (const r of lastRun.results) {
+          const s = (t.steps || []).find((x) => x.step_id === r.step_id);
+          logLine(
+            `${r.status === 'ok' ? '🟢' : '🔴'} ${(s && (s.human_label || s.action)) || r.step_id} — резолв ${r.resolve_ms} мс` +
+              (r.reason ? `, причина: ${r.reason}` : '')
+          );
+        }
+      });
+    }
+
+    ul.appendChild(li);
+  }
+}
+
+function openTest(t) {
+  testId = t.test_id;
+  testName = t.name || 'Без имени';
+  steps = t.steps || [];
+  selectedId = null;
+  $('#step-card').classList.add('hidden');
+  $('#test-name').value = testName;
+  $('#test-list-panel').classList.add('hidden');
+  renumber();
+  renderList();
+  renderControls();
+  scheduleSync();
+}
+
+function resetToNewTest() {
+  testId = crypto.randomUUID();
+  testName = 'Новый тест';
+  steps = [];
+  selectedId = null;
+  $('#step-card').classList.add('hidden');
+  $('#test-name').value = testName;
+  renderList();
+  renderControls();
+  scheduleSync();
+}
+
+// ---------- экспорт / импорт (п. 3 схемы, версия формата) ----------
+
+function exportTests(tests, baseName) {
+  const data =
+    tests.length === 1
+      ? { format_version: FORMAT_VERSION, ...tests[0] }
+      : { format_version: FORMAT_VERSION, exported_at: new Date().toISOString(), tests };
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = (baseName || 'qa-tests').replace(/[^\wа-яА-ЯёЁ -]+/g, '_') + '.json';
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+// Валидация импортируемого теста: вернуть текст ошибки или null
+function validateTest(t) {
+  if (!t || typeof t !== 'object') return 'не объект';
+  if (!SUPPORTED_VERSIONS.includes(t.format_version)) {
+    return `неподдерживаемая версия формата «${t.format_version}»`;
+  }
+  if (typeof t.name !== 'string') return 'нет поля name';
+  if (!Array.isArray(t.steps)) return 'поле steps не массив';
+  for (const [i, s] of t.steps.entries()) {
+    if (!s || typeof s.step_id !== 'string') return `шаг ${i + 1}: нет step_id`;
+    if (typeof s.action !== 'string') return `шаг ${i + 1}: нет action`;
+    if (!Array.isArray(s.candidates)) return `шаг ${i + 1}: нет candidates`;
+  }
+  return null;
+}
+
+async function importFile(file) {
+  let data;
+  try {
+    data = JSON.parse(await file.text());
+  } catch {
+    logLine('⚠ Импорт: файл не является JSON');
+    return;
+  }
+  const tests = Array.isArray(data.tests) ? data.tests : [data];
+  let imported = 0;
+  for (const t of tests) {
+    const err = validateTest(t);
+    if (err) {
+      // Битая схема — БД не трогаем, понятная ошибка
+      logLine(`⚠ Импорт пропущен (${t.name || file.name}): ${err}`);
+      continue;
+    }
+    t.format_version = FORMAT_VERSION; // миграция 0.1 → 0.2
+    if (!t.test_id) t.test_id = crypto.randomUUID();
+    const existing = await qaGetTest(t.test_id).catch(() => null);
+    if (existing) {
+      // Конфликт test_id: OK — заменить, Отмена — импортировать копией
+      if (confirm(`Тест с таким test_id уже есть («${existing.name}»). OK — заменить, Отмена — импортировать копией`)) {
+        await qaPutTest(t);
+      } else {
+        t.test_id = crypto.randomUUID();
+        await qaPutTest(t);
+      }
+    } else {
+      await qaPutTest(t);
+    }
+    imported++;
+  }
+  logLine(`Импортировано тестов: ${imported}`);
+  if (!$('#test-list-panel').classList.contains('hidden')) renderTestList();
+}
+
 // ---------- рендер: кнопки и лог ----------
 
 function renderControls() {
@@ -278,6 +453,26 @@ $('#test-name').addEventListener('change', (e) => {
   scheduleSync();
 });
 
+$('#btn-tests').addEventListener('click', () => {
+  const panel = $('#test-list-panel');
+  panel.classList.toggle('hidden');
+  if (!panel.classList.contains('hidden')) renderTestList();
+});
+
+$('#btn-new-test').addEventListener('click', () => {
+  $('#test-list-panel').classList.add('hidden');
+  resetToNewTest();
+});
+
+$('#btn-export-all').addEventListener('click', async () => {
+  const tests = await qaListTests().catch(() => []);
+  if (!tests.length) {
+    logLine('Экспорт всех: нет сохранённых тестов');
+    return;
+  }
+  exportTests(tests, 'qa-tests-all');
+});
+
 $('#btn-record').addEventListener('click', async () => {
   const resp = await send({ type: 'qa:panel-set-recording', recording: !recording });
   if (resp && resp.ok) {
@@ -313,22 +508,16 @@ $('#btn-clear').addEventListener('click', async () => {
   $('#step-card').classList.add('hidden');
   renderList();
   renderControls();
+  scheduleSync();
 });
 
-// Экспорт теста в JSON-файл (схема п. 3 спецификации)
-$('#btn-export').addEventListener('click', () => {
-  const data = {
-    format_version: '0.1',
-    name: testName,
-    exported_at: new Date().toISOString(),
-    steps,
-  };
-  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = (testName || 'test').replace(/[^\wа-яА-ЯёЁ -]+/g, '_') + '.json';
-  a.click();
-  URL.revokeObjectURL(a.href);
+$('#btn-export').addEventListener('click', () => exportTests([testDoc()], testName));
+
+$('#btn-import').addEventListener('click', () => $('#import-file').click());
+$('#import-file').addEventListener('change', (e) => {
+  const file = e.target.files[0];
+  if (file) importFile(file);
+  e.target.value = '';
 });
 
 chrome.runtime.onMessage.addListener((msg) => {
@@ -337,6 +526,7 @@ chrome.runtime.onMessage.addListener((msg) => {
     renumber();
     renderList();
     renderControls();
+    scheduleSync();
     const ul = $('#step-list');
     ul.scrollTop = ul.scrollHeight;
   }
@@ -367,6 +557,7 @@ chrome.runtime.onMessage.addListener((msg) => {
         (sm.failed ? `, ${sm.failed} провалено` : '') +
         `, ${(sm.duration_ms / 1000).toFixed(1)} с`
     );
+    if (!$('#test-list-panel').classList.contains('hidden')) renderTestList();
   }
 });
 
@@ -374,13 +565,27 @@ chrome.runtime.onMessage.addListener((msg) => {
 
 (async () => {
   const st = await send({ type: 'qa:panel-get-state' });
-  if (st) {
-    steps = (st.test && st.test.steps) || [];
-    testName = (st.test && st.test.name) || 'Новый тест';
+  if (st && st.test && st.test.steps && st.test.steps.length) {
+    testId = st.test.test_id || crypto.randomUUID();
+    steps = st.test.steps;
+    testName = st.test.name || 'Новый тест';
     recording = !!st.recording;
     paused = !!st.paused;
-    $('#test-name').value = testName;
+  } else {
+    // Черновик в background пуст — попробовать последний сохранённый тест из IndexedDB
+    const tests = await qaListTests().catch(() => []);
+    if (tests.length) {
+      testId = tests[0].test_id;
+      testName = tests[0].name || 'Новый тест';
+      steps = tests[0].steps || [];
+      send({ type: 'qa:panel-sync-test', test_id: testId, name: testName, steps });
+    } else {
+      testId = crypto.randomUUID();
+    }
+    recording = st ? !!st.recording : false;
+    paused = st ? !!st.paused : false;
   }
+  $('#test-name').value = testName;
   renumber();
   renderList();
   renderControls();

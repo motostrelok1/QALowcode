@@ -1,14 +1,17 @@
-// Background Service Worker — релей, буфер и черновик теста (этап 2)
-// Хранит состояние записи и draft теста по вкладкам (в памяти; IndexedDB — этап 4).
+// Background Service Worker — релей, буфер, черновик теста (этап 2),
+// коллектор прогонов и запись в IndexedDB (этап 4).
 
-const stateByTab = new Map(); // tabId -> { recording, paused, test: { name, steps: [] } }
+importScripts('db.js');
+
+const stateByTab = new Map(); // tabId -> { recording, paused, test, currentRun }
 
 function tabState(tabId) {
   if (!stateByTab.has(tabId)) {
     stateByTab.set(tabId, {
       recording: false,
       paused: false,
-      test: { name: 'Новый тест', steps: [] },
+      test: { test_id: crypto.randomUUID(), name: 'Новый тест', steps: [] },
+      currentRun: null,
     });
   }
   return stateByTab.get(tabId);
@@ -87,10 +90,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
 
-  // Черновик теста целиком (имя + шаги после правок/удалений/перетаскивания)
+  // Черновик теста целиком (test_id + имя + шаги после правок/удалений/перетаскивания)
   if (msg.type === 'qa:panel-sync-test') {
     withActiveTab((st) => {
-      st.test = { name: msg.name, steps: msg.steps || [] };
+      st.test = { test_id: msg.test_id || st.test.test_id, name: msg.name, steps: msg.steps || [] };
       return { ok: true };
     }, sendResponse);
     return true;
@@ -107,6 +110,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   // --- плеер (этап 3): команды из панели → content script ---
   if (msg.type === 'qa:panel-run-test') {
     withActiveTab((st, tabId) => {
+      // Коллектор прогона (этап 4): собираем результаты для записи в runs
+      st.currentRun = {
+        run_id: crypto.randomUUID(),
+        test_id: st.test.test_id,
+        started_at: new Date().toISOString(),
+        results: [],
+      };
       chrome.tabs
         .sendMessage(tabId, { type: 'qa:run-test', steps: st.test.steps, strategy: msg.strategy || 'stop' })
         .catch(() => {});
@@ -117,6 +127,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
   if (msg.type === 'qa:panel-run-step') {
     withActiveTab((st, tabId) => {
+      st.currentRun = null; // одиночный шаг не пишем в историю
       chrome.tabs.sendMessage(tabId, { type: 'qa:run-step', step: msg.step }).catch(() => {});
       return { ok: true };
     }, sendResponse);
@@ -136,14 +147,27 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
 
-  // --- результаты прогона от content script → в панель ---
+  // --- результаты прогона от content script → коллектор + в панель ---
   if (msg.type === 'qa:step-result' && sender.tab) {
+    const st = tabState(sender.tab.id);
+    if (st.currentRun) st.currentRun.results.push(msg.result);
     chrome.runtime.sendMessage({ type: 'qa:panel-step-result', result: msg.result }).catch(() => {});
     sendResponse({ ok: true });
     return true;
   }
 
   if (msg.type === 'qa:run-done' && sender.tab) {
+    const st = tabState(sender.tab.id);
+    if (st.currentRun) {
+      // Запись прогона в IndexedDB (п. 7.5): короткая транзакция, SW может быть выгружен
+      const run = {
+        ...st.currentRun,
+        duration_ms: msg.summary.duration_ms,
+        summary: msg.summary,
+      };
+      st.currentRun = null;
+      qaAddRun(run).catch((err) => console.error('[qa-bg] qaAddRun:', err));
+    }
     chrome.runtime.sendMessage({ type: 'qa:panel-run-done', summary: msg.summary }).catch(() => {});
     sendResponse({ ok: true });
     return true;

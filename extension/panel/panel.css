@@ -159,3 +159,40 @@ button:disabled { opacity: .5; cursor: default; }
 }
 #run-log.hidden { display: none; }
 #run-log div { padding: 1px 0; }
+
+/* --- этап 4: список тестов --- */
+
+#btn-tests { padding: 4px 10px; }
+
+#test-list-panel {
+  border-bottom: 1px solid #e5e6ea;
+  padding: 8px;
+  background: #fafbfc;
+  max-height: 260px;
+  overflow-y: auto;
+}
+#test-list-panel.hidden { display: none; }
+
+.tlp-head { display: flex; gap: 8px; align-items: center; margin-bottom: 6px; }
+
+#test-list { list-style: none; margin: 0; padding: 0; }
+#test-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 8px;
+  border-radius: 6px;
+  margin-bottom: 4px;
+  background: #fff;
+  border: 1px solid #e5e6ea;
+}
+#test-list li.current { border-color: #2563eb; }
+#test-list li.muted { background: none; border: none; color: #8b8f98; }
+
+#test-list .tl-main { display: flex; flex-direction: column; min-width: 0; }
+#test-list .tl-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#test-list .tl-meta { color: #8b8f98; font-size: 11px; }
+
+#test-list .tl-actions { display: flex; gap: 4px; flex-shrink: 0; }
+#test-list .tl-actions button { padding: 2px 8px; font-size: 11px; }

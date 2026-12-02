@@ -8,6 +8,7 @@
 </head>
 <body>
   <header id="topbar">
+    <button id="btn-tests" title="Список тестов">☰</button>
     <input id="test-name" type="text" value="Новый тест" title="Имя теста" />
     <span id="counter" title="Записано шагов">0</span>
   </header>
@@ -22,8 +23,20 @@
       <option value="soft_fail">Soft fail</option>
     </select>
     <button id="btn-export" title="Выгрузить тест в JSON-файл">Экспорт</button>
+    <button id="btn-import" title="Загрузить тест из JSON-файла">Импорт</button>
     <button id="btn-clear" title="Очистить список шагов">Очистить</button>
+    <input id="import-file" type="file" accept=".json,application/json" hidden />
   </div>
+
+  <!-- Список тестов из IndexedDB (этап 4) -->
+  <section id="test-list-panel" class="hidden">
+    <div class="tlp-head">
+      <strong>Тесты</strong>
+      <button id="btn-new-test" title="Новый тест">＋ Новый</button>
+      <button id="btn-export-all" title="Выгрузить все тесты в JSON">Экспорт всех</button>
+    </div>
+    <ul id="test-list"></ul>
+  </section>
 
   <main id="layout">
     <ul id="step-list"></ul>
@@ -63,6 +76,7 @@
 
   <footer id="run-log" class="hidden"></footer>
 
+  <script src="../db.js"></script>
   <script src="panel.js"></script>
 </body>
 </html>
