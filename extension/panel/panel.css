@@ -55,6 +55,10 @@ button.primary { background: #2563eb; border-color: #2563eb; color: #fff; }
 button.primary:hover { background: #1d4ed8; }
 button.recording { background: #dc2626; border-color: #dc2626; color: #fff; }
 button.recording:hover { background: #b91c1c; }
+button.hidden { display: none; }
+button#btn-pause.active { background: #f59e0b; border-color: #f59e0b; color: #fff; }
+button.danger { color: #dc2626; border-color: #dc2626; }
+button.danger:hover { background: #fdecec; }
 
 #layout { display: flex; min-height: calc(100vh - 96px); }
 
@@ -76,8 +80,21 @@ button.recording:hover { background: #b91c1c; }
 }
 #step-list li:hover { background: #f4f5f7; }
 #step-list li.selected { background: #eaf1fd; border-left-color: #2563eb; }
+#step-list li.dragging { opacity: .4; }
+#step-list li.dragover { border-top: 2px solid #2563eb; }
 #step-list .num { color: #8b8f98; font-variant-numeric: tabular-nums; min-width: 22px; }
-#step-list .lbl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#step-list .icon { flex-shrink: 0; }
+#step-list .lbl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+#step-list .del {
+  padding: 0 6px;
+  border: none;
+  background: transparent;
+  color: #8b8f98;
+  font-size: 14px;
+  visibility: hidden;
+}
+#step-list li:hover .del { visibility: visible; }
+#step-list .del:hover { color: #dc2626; }
 
 #step-card {
   width: 300px;
@@ -86,12 +103,23 @@ button.recording:hover { background: #b91c1c; }
   overflow-y: auto;
 }
 #step-card.hidden { display: none; }
-#step-card h3 { margin: 0 0 8px; font-size: 13px; }
 #step-card h4 { margin: 12px 0 4px; font-size: 12px; color: #6b7079; text-transform: uppercase; letter-spacing: .04em; }
 
 .card-row { margin: 4px 0; }
 .card-row label { display: flex; justify-content: space-between; gap: 8px; align-items: center; width: 100%; }
 .card-row input { width: 90px; padding: 2px 6px; border: 1px solid #c9ccd3; border-radius: 4px; }
+
+.card-title { display: flex; gap: 6px; align-items: center; }
+.action-icon { font-size: 16px; }
+#card-label {
+  flex: 1;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 3px 6px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+}
+#card-label:hover, #card-label:focus { border-color: #c9ccd3; outline: none; }
 
 .muted { color: #8b8f98; }
 

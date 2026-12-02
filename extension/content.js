@@ -10,7 +10,7 @@
   // ---------- утилиты ----------
 
   // Нормализация текста (п. 4.2): \u00a0 → пробел, схлопывание пробелов, trim
-  const norm = (s) => (s || '').replace(/ /g, ' ').replace(/\s+/g, ' ').trim();
+  const norm = (s) => (s || '').replace(/\s+/g, ' ').trim();
 
   const cssEscape = (s) =>
     window.CSS && CSS.escape ? CSS.escape(s) : String(s).replace(/["\\]/g, '\\$&');

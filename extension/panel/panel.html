@@ -14,6 +14,8 @@
 
   <div id="controls">
     <button id="btn-record" class="primary">● Запись</button>
+    <button id="btn-pause" class="hidden" title="Временно не записывать (п. 6.7)">⏸ Пауза</button>
+    <button id="btn-export" title="Выгрузить тест в JSON-файл">Экспорт</button>
     <button id="btn-clear" title="Очистить список шагов">Очистить</button>
   </div>
 
@@ -21,11 +23,17 @@
     <ul id="step-list"></ul>
 
     <aside id="step-card" class="hidden">
-      <h3 id="card-label"></h3>
+      <div class="card-row card-title">
+        <span id="card-icon" class="action-icon"></span>
+        <input id="card-label" type="text" title="Описание шага (human_label)" />
+      </div>
       <div class="card-row"><span class="muted">action:</span> <span id="card-action"></span></div>
       <div class="card-row"><span class="muted">resolution:</span> <span id="card-resolution"></span></div>
       <div class="card-row" id="card-within-row" style="display:none">
         <span class="muted">within:</span> <span id="card-within"></span>
+      </div>
+      <div class="card-row" id="card-value-row" style="display:none">
+        <label>value <input id="inp-value" type="text" /></label>
       </div>
       <h4>Кандидаты</h4>
       <ul id="candidate-list"></ul>
@@ -35,6 +43,9 @@
       </div>
       <div class="card-row">
         <label>post_action_delay_ms <input id="inp-delay" type="number" min="0" step="50" /></label>
+      </div>
+      <div class="card-row">
+        <button id="btn-delete-step" class="danger">Удалить шаг</button>
       </div>
     </aside>
   </main>
