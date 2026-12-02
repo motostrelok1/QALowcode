@@ -1,5 +1,5 @@
-// QA Recorder — Side Panel (этап 2: список шагов, карточка, модель теста)
-// Покрывает п. 8.1 и базовую часть п. 8.3 спецификации v0.4.
+// QA Recorder — Side Panel (этап 2: список и карточка + этап 3: запуск теста, лог прогона)
+// Покрывает п. 8.1, базовую часть п. 8.3, п. 7.3–7.4 спецификации v0.5.
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -9,10 +9,11 @@ let testName = 'Новый тест';
 let steps = [];
 let recording = false;
 let paused = false;
+let running = false;
 let selectedId = null;
 let syncTimer = null;
 
-const ACTION_ICON = { click: '🖱', hover: '👆', type: '⌨', assert: '✔' };
+const ACTION_ICON = { click: '🖱', hover: '👆', input: '⌨', type: '⌨', wait: '⏳', assert: '✔' };
 const iconOf = (a) => ACTION_ICON[a] || '•';
 
 function send(msg) {
@@ -46,6 +47,7 @@ function renderList() {
     li.dataset.id = s.step_id;
     li.draggable = true;
     if (s.step_id === selectedId) li.classList.add('selected');
+    if (s.last_result) li.classList.add(s.last_result.status === 'ok' ? 'run-ok' : 'run-fail');
 
     li.innerHTML =
       `<span class="num">${i + 1}</span>` +
@@ -120,6 +122,18 @@ function candidateText(c) {
   return c.selector;
 }
 
+// Совпадает ли сохранённый в результате прогона кандидат с этой строкой списка
+function isMatchedCandidate(res, c) {
+  if (!res || !res.matched) return false;
+  const m = res.matched;
+  return (
+    m.kind === c.kind &&
+    m.priority === c.priority &&
+    m.selector === (c.selector || null) &&
+    m.text_norm === (c.text_norm || null)
+  );
+}
+
 function renderCard(s) {
   $('#step-card').classList.remove('hidden');
   $('#card-icon').textContent = iconOf(s.action);
@@ -143,9 +157,18 @@ function renderCard(s) {
     wr.style.display = 'none';
   }
 
-  // Поле value — только для шагов ввода (type) или уже заполненных
+  // Эталон проверки (assert)
+  const ar = $('#card-assert-row');
+  if (s.action === 'assert' && s.assert) {
+    ar.style.display = '';
+    $('#card-assert').textContent = `«${s.assert.text_norm}»`;
+  } else {
+    ar.style.display = 'none';
+  }
+
+  // Поле value — для шагов ввода (input/type) или уже заполненных
   const vr = $('#card-value-row');
-  if (s.action === 'type' || s.value != null) {
+  if (s.action === 'input' || s.action === 'type' || s.value != null) {
     vr.style.display = '';
     const inp = $('#inp-value');
     inp.value = s.value || '';
@@ -159,16 +182,21 @@ function renderCard(s) {
 
   const ul = $('#candidate-list');
   ul.innerHTML = '';
-  for (const c of s.candidates) {
+  s.candidates.forEach((c) => {
     const li = document.createElement('li');
     li.className = c.rejected ? 'rejected' : c.unique ? 'unique' : 'not-unique';
     const matches = c.rejected ? c.rejected : c.unique ? '1' : String(c.matches);
-    // Пометка проверки появится с плеером (этап 3) — пока ⚪
-    li.innerHTML = `<span class="prio">⚪ P${c.priority}</span><span class="txt"></span><span class="matches"></span>`;
+    // Пометка результата прогона: 🟢 сработавший, 🔴 при провале шага, ⚪ без результата
+    let mark = '⚪';
+    if (s.last_result) {
+      if (s.last_result.status === 'ok' && isMatchedCandidate(s.last_result, c)) mark = '🟢';
+      else if (s.last_result.status === 'fail') mark = '🔴';
+    }
+    li.innerHTML = `<span class="prio">${mark} P${c.priority}</span><span class="txt"></span><span class="matches"></span>`;
     li.querySelector('.txt').textContent = candidateText(c);
     li.querySelector('.matches').textContent = matches;
     ul.appendChild(li);
-  }
+  });
 
   $('#inp-timeout').value = s.timing.wait_timeout_ms;
   $('#inp-delay').value = s.timing.post_action_delay_ms;
@@ -181,10 +209,36 @@ function renderCard(s) {
     scheduleSync();
   };
 
+  // Запустить только этот шаг
+  $('#btn-run-step').onclick = async () => {
+    if (running) return;
+    running = true;
+    renderControls();
+    logLine(`▶ Шаг: ${s.human_label || s.action}`);
+    await send({ type: 'qa:panel-run-step', step: s });
+  };
+
+  // Отметить проверку: шаг становится assert с эталонным текстом элемента
+  $('#btn-mark-assert').onclick = async () => {
+    const resp = await send({ type: 'qa:panel-mark-assert', step: s });
+    if (resp && resp.ok) {
+      s.action = 'assert';
+      s.assert = { kind: 'text', text_raw: resp.text_raw, text_norm: resp.text_norm };
+      if (!s.human_label || s.human_label.startsWith('Клик')) {
+        s.human_label = `Проверка текста «${resp.text_norm.slice(0, 40)}»`;
+      }
+      renderList();
+      renderCard(s);
+      scheduleSync();
+    } else {
+      logLine(`⚠ «Отметить проверку»: элемент не найден (${resp && resp.reason})`);
+    }
+  };
+
   $('#btn-delete-step').onclick = () => deleteStep(s.step_id);
 }
 
-// ---------- рендер: кнопки ----------
+// ---------- рендер: кнопки и лог ----------
 
 function renderControls() {
   const rb = $('#btn-record');
@@ -196,6 +250,25 @@ function renderControls() {
   pb.classList.toggle('hidden', !recording);
   pb.textContent = paused ? '▶ Продолжить' : '⏸ Пауза';
   pb.classList.toggle('active', paused);
+
+  const runBtn = $('#btn-run');
+  runBtn.disabled = running || steps.length === 0;
+  runBtn.textContent = running ? '… Идёт прогон' : '▶ Запустить';
+}
+
+function logLine(text) {
+  const log = $('#run-log');
+  log.classList.remove('hidden');
+  const line = document.createElement('div');
+  line.textContent = text;
+  log.appendChild(line);
+  while (log.children.length > 200) log.removeChild(log.firstChild);
+  log.scrollTop = log.scrollHeight;
+}
+
+function clearRunMarks() {
+  steps.forEach((s) => delete s.last_result);
+  renderList();
 }
 
 // ---------- обработчики ----------
@@ -223,12 +296,23 @@ $('#btn-pause').addEventListener('click', async () => {
   }
 });
 
+// Запуск всего теста (п. 7.4 — стратегия из селекта)
+$('#btn-run').addEventListener('click', async () => {
+  if (running || steps.length === 0) return;
+  running = true;
+  renderControls();
+  clearRunMarks();
+  logLine(`▶ Запуск теста «${testName}» (${$('#strategy').value})`);
+  await send({ type: 'qa:panel-run-test', strategy: $('#strategy').value });
+});
+
 $('#btn-clear').addEventListener('click', async () => {
   await send({ type: 'qa:panel-clear-steps' });
   steps = [];
   selectedId = null;
   $('#step-card').classList.add('hidden');
   renderList();
+  renderControls();
 });
 
 // Экспорт теста в JSON-файл (схема п. 3 спецификации)
@@ -252,8 +336,37 @@ chrome.runtime.onMessage.addListener((msg) => {
     steps.push(msg.step);
     renumber();
     renderList();
+    renderControls();
     const ul = $('#step-list');
     ul.scrollTop = ul.scrollHeight;
+  }
+
+  // Результат шага из плеера: пометки 🟢/🔴 + строка в лог (п. 7.3)
+  if (msg.type === 'qa:panel-step-result') {
+    const r = msg.result;
+    const s = steps.find((x) => x.step_id === r.step_id);
+    const lbl = s ? s.human_label || s.action : r.step_id;
+    if (s) {
+      s.last_result = r;
+      renderList();
+      if (selectedId === s.step_id) renderCard(s);
+    }
+    logLine(
+      `${r.status === 'ok' ? '🟢' : '🔴'} ${lbl} — резолв ${r.resolve_ms} мс` +
+        (r.reason ? `, причина: ${r.reason}` : '')
+    );
+  }
+
+  // Финал прогона: итоговая сводка (п. 7.5, текстовая; красивый вид — этап 5d)
+  if (msg.type === 'qa:panel-run-done') {
+    running = false;
+    renderControls();
+    const sm = msg.summary;
+    logLine(
+      `Итог: ${sm.passed}/${sm.total} пройдено` +
+        (sm.failed ? `, ${sm.failed} провалено` : '') +
+        `, ${(sm.duration_ms / 1000).toFixed(1)} с`
+    );
   }
 });
 

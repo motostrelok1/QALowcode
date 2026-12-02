@@ -15,6 +15,12 @@
   <div id="controls">
     <button id="btn-record" class="primary">● Запись</button>
     <button id="btn-pause" class="hidden" title="Временно не записывать (п. 6.7)">⏸ Пауза</button>
+    <button id="btn-run" title="Запустить весь тест">▶ Запустить</button>
+    <select id="strategy" title="Обработка провала (п. 7.4)">
+      <option value="stop">Stop</option>
+      <option value="skip">Skip</option>
+      <option value="soft_fail">Soft fail</option>
+    </select>
     <button id="btn-export" title="Выгрузить тест в JSON-файл">Экспорт</button>
     <button id="btn-clear" title="Очистить список шагов">Очистить</button>
   </div>
@@ -32,6 +38,9 @@
       <div class="card-row" id="card-within-row" style="display:none">
         <span class="muted">within:</span> <span id="card-within"></span>
       </div>
+      <div class="card-row" id="card-assert-row" style="display:none">
+        <span class="muted">expect:</span> <span id="card-assert"></span>
+      </div>
       <div class="card-row" id="card-value-row" style="display:none">
         <label>value <input id="inp-value" type="text" /></label>
       </div>
@@ -44,11 +53,15 @@
       <div class="card-row">
         <label>post_action_delay_ms <input id="inp-delay" type="number" min="0" step="50" /></label>
       </div>
-      <div class="card-row">
+      <div class="card-row card-buttons">
+        <button id="btn-run-step" title="Запустить только этот шаг">▶ Шаг</button>
+        <button id="btn-mark-assert" title="Сделать шаг проверкой текста элемента">Отметить проверку</button>
         <button id="btn-delete-step" class="danger">Удалить шаг</button>
       </div>
     </aside>
   </main>
+
+  <footer id="run-log" class="hidden"></footer>
 
   <script src="panel.js"></script>
 </body>

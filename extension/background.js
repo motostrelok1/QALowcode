@@ -103,4 +103,49 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     }, sendResponse);
     return true;
   }
+
+  // --- плеер (этап 3): команды из панели → content script ---
+  if (msg.type === 'qa:panel-run-test') {
+    withActiveTab((st, tabId) => {
+      chrome.tabs
+        .sendMessage(tabId, { type: 'qa:run-test', steps: st.test.steps, strategy: msg.strategy || 'stop' })
+        .catch(() => {});
+      return { ok: true };
+    }, sendResponse);
+    return true;
+  }
+
+  if (msg.type === 'qa:panel-run-step') {
+    withActiveTab((st, tabId) => {
+      chrome.tabs.sendMessage(tabId, { type: 'qa:run-step', step: msg.step }).catch(() => {});
+      return { ok: true };
+    }, sendResponse);
+    return true;
+  }
+
+  // Кнопка «Отметить проверку»: content script снимает эталонный текст с элемента
+  if (msg.type === 'qa:panel-mark-assert') {
+    chrome.tabs.query({ active: true, currentWindow: true }).then((tabs) => {
+      const tab = tabs[0];
+      if (!tab) return sendResponse({ ok: false, reason: 'no active tab' });
+      chrome.tabs
+        .sendMessage(tab.id, { type: 'qa:mark-assert', step: msg.step })
+        .then((resp) => sendResponse(resp || { ok: false, reason: 'no response' }))
+        .catch((err) => sendResponse({ ok: false, reason: String(err) }));
+    });
+    return true;
+  }
+
+  // --- результаты прогона от content script → в панель ---
+  if (msg.type === 'qa:step-result' && sender.tab) {
+    chrome.runtime.sendMessage({ type: 'qa:panel-step-result', result: msg.result }).catch(() => {});
+    sendResponse({ ok: true });
+    return true;
+  }
+
+  if (msg.type === 'qa:run-done' && sender.tab) {
+    chrome.runtime.sendMessage({ type: 'qa:panel-run-done', summary: msg.summary }).catch(() => {});
+    sendResponse({ ok: true });
+    return true;
+  }
 });

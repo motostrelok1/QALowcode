@@ -130,3 +130,32 @@ button.danger:hover { background: #fdecec; }
 #candidate-list li.not-unique { background: #fdecec; }
 #candidate-list li.rejected { opacity: .55; text-decoration: line-through; }
 #candidate-list .matches { float: right; color: #8b8f98; }
+
+/* --- этап 3: запуск и лог прогона --- */
+
+#strategy {
+  padding: 4px 6px;
+  border: 1px solid #c9ccd3;
+  border-radius: 6px;
+  background: #fff;
+  font-size: 12px;
+}
+
+button:disabled { opacity: .5; cursor: default; }
+
+#step-list li.run-ok { border-left-color: #16a34a; }
+#step-list li.run-fail { border-left-color: #dc2626; }
+
+.card-buttons { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 12px; }
+
+#run-log {
+  max-height: 140px;
+  overflow-y: auto;
+  border-top: 1px solid #e5e6ea;
+  padding: 6px 10px;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 11px;
+  background: #fafbfc;
+}
+#run-log.hidden { display: none; }
+#run-log div { padding: 1px 0; }
