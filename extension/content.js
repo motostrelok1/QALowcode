@@ -619,34 +619,62 @@
 
   // ---------- плеер: цикл по шагам ----------
 
+  // Кэш прогона (п. 7.1): step_id → элемент; при первом резолве элементу
+  // проставляется временный data-qa-id, повторное обращение — по тегу мгновенно
+  const runCache = new Map();
+
   async function runStep(step) {
     const t0 = performance.now();
     const timeout = (step.timing && step.timing.wait_timeout_ms) || 3000;
     const deadline = Date.now() + timeout;
 
-    // Фаза резолва — единый таймаут на шаг, опрос всех кандидатов каждые 100 мс (п. 7.2b)
     let el = null;
     let matched = null;
     let resolve_ms = 0;
-    while (Date.now() <= deadline) {
-      const r = tryResolve(step);
-      if (r) {
-        el = r.el;
-        matched = r.matched;
+    let phase = 'resolve'; // resolve (🔍) / by_tag (⚡) / re_resolve (🔄⚠️)
+
+    // a) Проверка кэша тегов (п. 7.2a)
+    if (runCache.has(step.step_id)) {
+      const cached = runCache.get(step.step_id);
+      if (cached.isConnected && cached.getClientRects().length) {
+        el = cached;
+        phase = 'by_tag';
         resolve_ms = Math.round(performance.now() - t0);
-        break;
+      } else {
+        // Тег протух (элемент пересоздан приложением) — ре-резолв по полному списку
+        runCache.delete(step.step_id);
+        phase = 're_resolve';
       }
-      await sleep(100);
     }
 
-    // Stale reference: SPA перерисовала элемент между резолвом и действием — повторный резолв в остаток таймаута
-    while (el && !el.isConnected && Date.now() <= deadline) {
-      const r = tryResolve(step);
-      if (r) {
-        el = r.el;
-        matched = r.matched;
-      } else {
+    // b) Фаза резолва — единый таймаут на шаг, опрос всех кандидатов каждые 100 мс (п. 7.2b)
+    if (!el) {
+      while (Date.now() <= deadline) {
+        const r = tryResolve(step);
+        if (r) {
+          el = r.el;
+          matched = r.matched;
+          resolve_ms = Math.round(performance.now() - t0);
+          break;
+        }
         await sleep(100);
+      }
+
+      // Stale reference: SPA перерисовала элемент между резолвом и действием — повторный резолв в остаток таймаута
+      while (el && !el.isConnected && Date.now() <= deadline) {
+        const r = tryResolve(step);
+        if (r) {
+          el = r.el;
+          matched = r.matched;
+        } else {
+          await sleep(100);
+        }
+      }
+
+      // Проставляем временный тег и кэшируем (п. 7.1)
+      if (el && el.isConnected) {
+        el.setAttribute('data-qa-id', step.step_id);
+        runCache.set(step.step_id, el);
       }
     }
 
@@ -656,6 +684,7 @@
         status: 'fail',
         reason: 'resolve-timeout',
         resolve_ms: Math.round(performance.now() - t0),
+        phase,
         matched: null,
       };
     }
@@ -688,6 +717,7 @@
               status: 'fail',
               reason: 'assert-mismatch',
               resolve_ms,
+              phase,
               matched: summarizeCandidate(matched),
             };
           }
@@ -706,6 +736,7 @@
               status: 'fail',
               reason: 'tooltip-timeout',
               resolve_ms,
+              phase,
               matched: summarizeCandidate(matched),
             };
           }
@@ -720,6 +751,7 @@
         status: 'fail',
         reason: 'action-error: ' + String(err && err.message ? err.message : err),
         resolve_ms,
+        phase,
         matched: summarizeCandidate(matched),
       };
     }
@@ -733,6 +765,7 @@
       step_id: step.step_id,
       status: 'ok',
       resolve_ms,
+      phase,
       matched: summarizeCandidate(matched),
     };
   }
@@ -746,6 +779,7 @@
     let failed = 0;
 
     const groupRestarts = new Map(); // group_id -> число перезапусков (п. 7.2e, раздел 9)
+    const phases = { resolve: 0, by_tag: 0, re_resolve: 0 }; // счётчики фаз для сводки (п. 8.5)
 
     for (let i = 0; i < list.length; i++) {
       const step = list[i];
@@ -782,6 +816,7 @@
       }
 
       const res = await runStep(step);
+      if (res.phase && phases[res.phase] != null) phases[res.phase]++;
       chrome.runtime.sendMessage({ type: 'qa:step-result', result: res }).catch(() => {});
       if (res.status === 'ok') {
         passed++;
@@ -793,6 +828,10 @@
     }
 
     playing = false;
+
+    // Очистка (п. 7.1): все временные data-qa-id снимаются со страницы
+    document.querySelectorAll('[data-qa-id]').forEach((el) => el.removeAttribute('data-qa-id'));
+
     chrome.runtime
       .sendMessage({
         type: 'qa:run-done',
@@ -802,6 +841,7 @@
           total: list.length,
           duration_ms: Math.round(performance.now() - t0),
           strategy,
+          phases,
         },
       })
       .catch(() => {});
@@ -819,6 +859,28 @@
     }
     if (msg.type === 'qa:run-step') {
       runTest([msg.step], 'stop'); // «Запустить только этот шаг»
+    }
+    if (msg.type === 'qa:repick') {
+      // «Обновить селектор» (п. 8.3): следующий клик на странице пересобирает кандидатов
+      const onClick = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        document.removeEventListener('click', onClick, true);
+        clearTimeout(timer);
+        const el = interactiveElement(e.target);
+        if (!el) {
+          sendResponse({ ok: false, reason: 'no element' });
+          return;
+        }
+        const { candidates, within } = withUniqueness(el);
+        sendResponse({ ok: true, candidates, within });
+      };
+      const timer = setTimeout(() => {
+        document.removeEventListener('click', onClick, true);
+        sendResponse({ ok: false, reason: 'repick-timeout' });
+      }, 30000);
+      document.addEventListener('click', onClick, true);
+      return true; // ответ асинхронный
     }
     if (msg.type === 'qa:mark-assert') {
       // Кнопка «Отметить проверку»: снять эталонный текст с элемента шага

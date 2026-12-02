@@ -39,7 +39,10 @@
   </section>
 
   <main id="layout">
-    <ul id="step-list"></ul>
+    <div id="steps-col">
+      <div id="run-summary" class="hidden"></div>
+      <ul id="step-list"></ul>
+    </div>
 
     <aside id="step-card" class="hidden">
       <div class="card-row card-title">
@@ -68,6 +71,7 @@
       </div>
       <div class="card-row card-buttons">
         <button id="btn-run-step" title="Запустить только этот шаг">▶ Шаг</button>
+        <button id="btn-repick" title="Перевыбрать элемент на странице и пересобрать кандидатов">Обновить селектор</button>
         <button id="btn-mark-assert" title="Сделать шаг проверкой текста элемента">Отметить проверку</button>
         <button id="btn-mark-tooltip" title="Сделать шаг проверкой текста тултипа">Проверить тултип</button>
         <button id="btn-delete-step" class="danger">Удалить шаг</button>

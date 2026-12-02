@@ -207,3 +207,19 @@ button:disabled { opacity: .5; cursor: default; }
 #step-list li.group-header:hover { background: #eaecef; }
 #step-list li.group-header.run-fail { border-left-color: #dc2626; }
 #step-list li.indented { padding-left: 26px; }
+
+/* --- этап 5d: сводка и фазы --- */
+
+#steps-col { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+#steps-col #step-list { flex: 1; }
+
+#run-summary {
+  padding: 6px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  background: #eef6ff;
+  border-bottom: 1px solid #e5e6ea;
+}
+#run-summary.hidden { display: none; }
+
+#step-list .phase { flex-shrink: 0; font-size: 11px; }

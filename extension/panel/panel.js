@@ -20,6 +20,9 @@ const SUPPORTED_VERSIONS = ['0.1', '0.2'];
 const ACTION_ICON = { click: '🖱', hover: '👆', input: '⌨', type: '⌨', wait: '⏳', assert: '✔', assert_tooltip: '💬' };
 const iconOf = (a) => ACTION_ICON[a] || '•';
 
+// Фазы резолва (п. 8.2): 🔍 обычный резолв, ⚡ по тегу, 🔄⚠️ ре-резолв
+const PHASE_ICON = { resolve: '🔍', by_tag: '⚡', re_resolve: '🔄' };
+
 function send(msg) {
   return chrome.runtime.sendMessage(msg).catch(() => null);
 }
@@ -107,6 +110,7 @@ function makeRow(s, i, indented) {
     `<span class="num">${i + 1}</span>` +
     `<span class="icon">${iconOf(s.action)}</span>` +
     `<span class="lbl"></span>` +
+    `<span class="phase">${s.last_result && s.last_result.phase ? PHASE_ICON[s.last_result.phase] || '' : ''}</span>` +
     `<button class="del" title="Удалить шаг">×</button>`;
   li.querySelector('.lbl').textContent = s.human_label || s.action;
   li.title = s.human_label || '';
@@ -269,6 +273,23 @@ function renderCard(s) {
     renderControls();
     logLine(`▶ Шаг: ${s.human_label || s.action}`);
     await send({ type: 'qa:panel-run-step', step: s });
+  };
+
+  // «Обновить селектор» (п. 8.3): перевыбор элемента на странице пересобирает кандидатов
+  $('#btn-repick').onclick = async () => {
+    logLine('⚠ Режим перевыбора: кликните элемент на странице (30 сек)');
+    const resp = await send({ type: 'qa:panel-repick', step: s });
+    if (resp && resp.ok) {
+      s.candidates = resp.candidates;
+      s.within = resp.within;
+      delete s.last_result;
+      renderList();
+      renderCard(s);
+      scheduleSync();
+      logLine('Кандидаты пересобраны');
+    } else {
+      logLine(`⚠ Перевыбор отменён: ${(resp && resp.reason) || 'таймаут'}`);
+    }
   };
 
   // Отметить проверку: шаг становится assert с эталонным текстом элемента
@@ -606,15 +627,22 @@ chrome.runtime.onMessage.addListener((msg) => {
     );
   }
 
-  // Финал прогона: итоговая сводка (п. 7.5, текстовая; красивый вид — этап 5d)
+  // Финал прогона: итоговая сводка (п. 7.5, 8.5) — в шапке над списком и в логе
   if (msg.type === 'qa:panel-run-done') {
     running = false;
     renderControls();
     const sm = msg.summary;
+    const ph = sm.phases || { resolve: 0, by_tag: 0, re_resolve: 0 };
+    const bar = $('#run-summary');
+    bar.classList.remove('hidden');
+    bar.textContent =
+      `Пройдено ${sm.passed}/${sm.total} · ${(sm.duration_ms / 1000).toFixed(1)} с · ` +
+      `🔍 ${ph.resolve} · ⚡ ${ph.by_tag} · 🔄 ${ph.re_resolve}`;
     logLine(
       `Итог: ${sm.passed}/${sm.total} пройдено` +
         (sm.failed ? `, ${sm.failed} провалено` : '') +
-        `, ${(sm.duration_ms / 1000).toFixed(1)} с`
+        `, ${(sm.duration_ms / 1000).toFixed(1)} с · ` +
+        `🔍 ${ph.resolve} · ⚡ ${ph.by_tag} · 🔄 ${ph.re_resolve}`
     );
     if (!$('#test-list-panel').classList.contains('hidden')) renderTestList();
   }
