@@ -44,59 +44,103 @@ function scheduleSync() {
   }, 300);
 }
 
-// ---------- рендер: список шагов ----------
+// ---------- рендер: список шагов (с группировкой цепочек, п. 8.4) ----------
+
+const expandedGroups = new Set(); // group_id — развёрнутые вручную цепочки (по умолчанию свёрнуты)
 
 function renderList() {
   const ul = $('#step-list');
   ul.innerHTML = '';
   $('#counter').textContent = String(steps.length);
 
-  steps.forEach((s, i) => {
-    const li = document.createElement('li');
-    li.dataset.id = s.step_id;
-    li.draggable = true;
-    if (s.step_id === selectedId) li.classList.add('selected');
-    if (s.last_result) li.classList.add(s.last_result.status === 'ok' ? 'run-ok' : 'run-fail');
+  let i = 0;
+  while (i < steps.length) {
+    const s = steps[i];
 
-    li.innerHTML =
-      `<span class="num">${i + 1}</span>` +
-      `<span class="icon">${iconOf(s.action)}</span>` +
-      `<span class="lbl"></span>` +
-      `<button class="del" title="Удалить шаг">×</button>`;
-    li.querySelector('.lbl').textContent = s.human_label || s.action;
-    li.title = s.human_label || '';
+    if (s.group_id && i + 1 < steps.length && steps[i + 1].group_id === s.group_id) {
+      // Группа: собрать подряд идущие шаги с тем же group_id
+      const groupId = s.group_id;
+      let j = i;
+      while (j < steps.length && steps[j].group_id === groupId) j++;
+      const groupSteps = steps.slice(i, j);
 
-    li.querySelector('.del').addEventListener('click', (e) => {
-      e.stopPropagation();
-      deleteStep(s.step_id);
-    });
+      // Авторазворот при провале внутри группы (п. 8.4)
+      const hasFail = groupSteps.some((x) => x.last_result && x.last_result.status === 'fail');
+      const collapsed = !expandedGroups.has(groupId) && !hasFail;
 
-    li.addEventListener('click', () => {
-      selectedId = s.step_id;
-      renderList();
-      renderCard(s);
-    });
+      const header = document.createElement('li');
+      header.className = 'group-header';
+      if (hasFail) header.classList.add('run-fail');
+      header.innerHTML =
+        `<span class="num">${i + 1}–${j}</span>` +
+        `<span class="icon">${collapsed ? '▸' : '▾'}</span>` +
+        `<span class="lbl">Цепочка · ${groupSteps.length} шагов</span>`;
+      header.title = 'Цепочка меню (п. 6.3) — нажмите, чтобы свернуть/развернуть';
+      header.addEventListener('click', () => {
+        if (expandedGroups.has(groupId)) expandedGroups.delete(groupId);
+        else expandedGroups.add(groupId);
+        renderList();
+      });
+      ul.appendChild(header);
 
-    // --- перетаскивание (п. 8.1, перенумерация order) ---
-    li.addEventListener('dragstart', (e) => {
-      e.dataTransfer.setData('text/plain', s.step_id);
-      li.classList.add('dragging');
-    });
-    li.addEventListener('dragend', () => li.classList.remove('dragging'));
-    li.addEventListener('dragover', (e) => {
-      e.preventDefault();
-      li.classList.add('dragover');
-    });
-    li.addEventListener('dragleave', () => li.classList.remove('dragover'));
-    li.addEventListener('drop', (e) => {
-      e.preventDefault();
-      li.classList.remove('dragover');
-      const fromId = e.dataTransfer.getData('text/plain');
-      moveStep(fromId, s.step_id);
-    });
+      if (!collapsed) {
+        groupSteps.forEach((gs, gi) => ul.appendChild(makeRow(gs, i + gi, true)));
+      }
 
-    ul.appendChild(li);
+      i = j;
+    } else {
+      ul.appendChild(makeRow(s, i, false));
+      i++;
+    }
+  }
+}
+
+function makeRow(s, i, indented) {
+  const li = document.createElement('li');
+  li.dataset.id = s.step_id;
+  li.draggable = true;
+  if (indented) li.classList.add('indented');
+  if (s.step_id === selectedId) li.classList.add('selected');
+  if (s.last_result) li.classList.add(s.last_result.status === 'ok' ? 'run-ok' : 'run-fail');
+
+  li.innerHTML =
+    `<span class="num">${i + 1}</span>` +
+    `<span class="icon">${iconOf(s.action)}</span>` +
+    `<span class="lbl"></span>` +
+    `<button class="del" title="Удалить шаг">×</button>`;
+  li.querySelector('.lbl').textContent = s.human_label || s.action;
+  li.title = s.human_label || '';
+
+  li.querySelector('.del').addEventListener('click', (e) => {
+    e.stopPropagation();
+    deleteStep(s.step_id);
   });
+
+  li.addEventListener('click', () => {
+    selectedId = s.step_id;
+    renderList();
+    renderCard(s);
+  });
+
+  // --- перетаскивание (п. 8.1, перенумерация order) ---
+  li.addEventListener('dragstart', (e) => {
+    e.dataTransfer.setData('text/plain', s.step_id);
+    li.classList.add('dragging');
+  });
+  li.addEventListener('dragend', () => li.classList.remove('dragging'));
+  li.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    li.classList.add('dragover');
+  });
+  li.addEventListener('dragleave', () => li.classList.remove('dragover'));
+  li.addEventListener('drop', (e) => {
+    e.preventDefault();
+    li.classList.remove('dragover');
+    const fromId = e.dataTransfer.getData('text/plain');
+    moveStep(fromId, s.step_id);
+  });
+
+  return li;
 }
 
 function moveStep(fromId, toId) {

@@ -196,3 +196,14 @@ button:disabled { opacity: .5; cursor: default; }
 
 #test-list .tl-actions { display: flex; gap: 4px; flex-shrink: 0; }
 #test-list .tl-actions button { padding: 2px 8px; font-size: 11px; }
+
+/* --- этап 5b: цепочки меню --- */
+
+#step-list li.group-header {
+  background: #f4f5f7;
+  font-weight: 600;
+  cursor: pointer;
+}
+#step-list li.group-header:hover { background: #eaecef; }
+#step-list li.group-header.run-fail { border-left-color: #dc2626; }
+#step-list li.indented { padding-left: 26px; }

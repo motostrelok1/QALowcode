@@ -240,7 +240,25 @@
     chrome.runtime.sendMessage({ type: 'qa:step', step }).catch(() => {});
   }
 
-  // ---------- запись кликов (этап 1) + автотайминги (п. 6.5) ----------
+  // ---------- цепочки меню (этап 5b, п. 6.3) ----------
+
+  const CHAIN_WINDOW_MS = 2500; // «окно ожидания» между шагами цепочки
+  let chain = null; // { group_id, node, selector, expires_at }
+
+  // Первый новый узел, похожий на контейнер меню/дропдауна (fallback «первый новый узел рядом с триггером»)
+  function detectContainer(addedNodes) {
+    for (const node of addedNodes) {
+      if (!(node instanceof Element)) continue;
+      if (!node.getClientRects().length) continue; // невидимый — пропуск
+      const looksLikeMenu =
+        node.matches('[role="menu"], [role="listbox"], [role="dialog"], ul, ol') ||
+        node.querySelector('[role="menuitem"], [role="option"], button, a');
+      if (looksLikeMenu) return node;
+    }
+    return null;
+  }
+
+  // ---------- запись кликов (этап 1) + автотайминги (п. 6.5) + цепочки (п. 6.3) ----------
 
   function recordClick(event) {
     if (!recording || playing) return;
@@ -250,11 +268,31 @@
     const el = interactiveElement(event.target);
     if (!el) return;
 
+    // Клик внутри открытого контейнера в окне ожидания → шаг цепочки (п. 6.3)
+    let inChain = false;
+    if (chain) {
+      if (Date.now() < chain.expires_at && chain.node.contains(el)) {
+        inChain = true;
+      } else {
+        chain = null; // клик мимо или окно истекло — цепочка закрыта
+      }
+    }
+
     const labelText = norm(el.innerText || el.textContent || '').slice(0, 40);
     const step = baseStep(el, {
       action: 'click',
       human_label: `Клик по ${el.tagName.toLowerCase()}${labelText ? ` «${labelText}»` : ''}`,
     });
+
+    if (inChain) {
+      step.group_id = chain.group_id;
+      step.within = {
+        container_selector: chain.selector,
+        anchor_text: norm(chain.node.innerText || '').slice(0, 80),
+        description: 'контейнер меню (цепочка)',
+      };
+      chain.expires_at = Date.now() + CHAIN_WINDOW_MS;
+    }
 
     // Автотайминг (п. 6.5): ждём первую мутацию DOM после клика, потом отправляем шаг
     const t0 = performance.now();
@@ -265,10 +303,26 @@
         sendStep(step);
       }
     };
-    const obs = new MutationObserver(() => {
+    const obs = new MutationObserver((mutations) => {
       const rrt = Math.round(performance.now() - t0);
       step.timing.recorded_response_time_ms = rrt;
       step.timing.wait_timeout_ms = Math.min(10000, Math.max(1000, rrt * 5));
+
+      // Клик открыл новый контейнер? Запоминаем цепочку; шаг-триггер получает group_id
+      if (!inChain) {
+        const added = mutations.flatMap((m) => [...m.addedNodes]);
+        const container = detectContainer(added);
+        if (container) {
+          chain = {
+            group_id: crypto.randomUUID(),
+            node: container,
+            selector: cssPath(container),
+            expires_at: Date.now() + CHAIN_WINDOW_MS,
+          };
+          step.group_id = chain.group_id;
+        }
+      }
+
       obs.disconnect();
       send();
     });
@@ -591,7 +645,42 @@
     let passed = 0;
     let failed = 0;
 
-    for (const step of list) {
+    const groupRestarts = new Map(); // group_id -> число перезапусков (п. 7.2e, раздел 9)
+
+    for (let i = 0; i < list.length; i++) {
+      const step = list[i];
+
+      // Целостность цепочки (п. 7.2e): перед шагом группы контейнер меню должен быть в DOM
+      if (step.group_id && step.within && step.within.container_selector) {
+        let container = null;
+        try {
+          container = document.querySelector(step.within.container_selector);
+        } catch {
+          container = null;
+        }
+        if (!container) {
+          const restarts = groupRestarts.get(step.group_id) || 0;
+          if (restarts >= 2) {
+            // Лимит перезапусков исчерпан — провал группы
+            const res = {
+              step_id: step.step_id,
+              status: 'fail',
+              reason: 'container-lost',
+              resolve_ms: 0,
+              matched: null,
+            };
+            chrome.runtime.sendMessage({ type: 'qa:step-result', result: res }).catch(() => {});
+            failed++;
+            if (strategy === 'stop') break;
+            continue;
+          }
+          groupRestarts.set(step.group_id, restarts + 1);
+          // Перезапуск группы с её первого шага
+          i = list.findIndex((s) => s.group_id === step.group_id) - 1;
+          continue;
+        }
+      }
+
       const res = await runStep(step);
       chrome.runtime.sendMessage({ type: 'qa:step-result', result: res }).catch(() => {});
       if (res.status === 'ok') {
