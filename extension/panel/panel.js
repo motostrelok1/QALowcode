@@ -17,7 +17,7 @@ let syncTimer = null;
 const FORMAT_VERSION = '0.2';
 const SUPPORTED_VERSIONS = ['0.1', '0.2'];
 
-const ACTION_ICON = { click: '🖱', hover: '👆', input: '⌨', type: '⌨', wait: '⏳', assert: '✔' };
+const ACTION_ICON = { click: '🖱', hover: '👆', input: '⌨', type: '⌨', wait: '⏳', assert: '✔', assert_tooltip: '💬' };
 const iconOf = (a) => ACTION_ICON[a] || '•';
 
 function send(msg) {
@@ -166,9 +166,9 @@ function renderCard(s) {
     wr.style.display = 'none';
   }
 
-  // Эталон проверки (assert)
+  // Эталон проверки (assert / assert-тултип)
   const ar = $('#card-assert-row');
-  if (s.action === 'assert' && s.assert) {
+  if ((s.action === 'assert' || s.action === 'assert_tooltip') && s.assert) {
     ar.style.display = '';
     $('#card-assert').textContent = `«${s.assert.text_norm}»`;
   } else {
@@ -241,6 +241,21 @@ function renderCard(s) {
       scheduleSync();
     } else {
       logLine(`⚠ «Отметить проверку»: элемент не найден (${resp && resp.reason})`);
+    }
+  };
+
+  // Проверить тултип (этап 5a): наведение на элемент, эталонный текст — из портала
+  $('#btn-mark-tooltip').onclick = async () => {
+    const resp = await send({ type: 'qa:panel-mark-tooltip', step: s });
+    if (resp && resp.ok) {
+      s.action = 'assert_tooltip';
+      s.assert = { kind: 'tooltip_text', text_raw: resp.text_raw, text_norm: resp.text_norm };
+      s.human_label = `Проверка тултипа «${resp.text_norm.slice(0, 40)}»`;
+      renderList();
+      renderCard(s);
+      scheduleSync();
+    } else {
+      logLine(`⚠ «Проверить тултип»: ${(resp && resp.reason) || 'тултип не появился'}`);
     }
   };
 

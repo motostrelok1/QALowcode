@@ -135,12 +135,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 
   // Кнопка «Отметить проверку»: content script снимает эталонный текст с элемента
-  if (msg.type === 'qa:panel-mark-assert') {
+  if (msg.type === 'qa:panel-mark-assert' || msg.type === 'qa:panel-mark-tooltip') {
     chrome.tabs.query({ active: true, currentWindow: true }).then((tabs) => {
       const tab = tabs[0];
       if (!tab) return sendResponse({ ok: false, reason: 'no active tab' });
+      const contentType = msg.type === 'qa:panel-mark-assert' ? 'qa:mark-assert' : 'qa:mark-tooltip';
       chrome.tabs
-        .sendMessage(tab.id, { type: 'qa:mark-assert', step: msg.step })
+        .sendMessage(tab.id, { type: contentType, step: msg.step })
         .then((resp) => sendResponse(resp || { ok: false, reason: 'no response' }))
         .catch((err) => sendResponse({ ok: false, reason: String(err) }));
     });

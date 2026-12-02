@@ -85,6 +85,27 @@
 
   // ---------- сбор кандидатов (раздел 4) ----------
 
+  // Тултип-атрибуты — кандидаты приоритета 4 (этап 5a, раздел 5).
+  // Список расширяемый, конфиг в одном месте. Только с триггера (сам элемент), не из портала.
+  const TOOLTIP_ATTRS = [
+    'aria-label',
+    'title',
+    'data-tippy-content',
+    'data-tooltip',
+    'data-tooltip-content',
+    'data-balloon',
+    'data-popper-content',
+  ];
+
+  // Селекторы порталов тултипов — для assert-тултипа (используются для проверки, не идентификации)
+  const TOOLTIP_PORTAL_SELECTORS = [
+    '[role="tooltip"]',
+    '.tippy-content',
+    '[data-popper-placement]',
+    '[data-tooltip-content]',
+    '.tooltip',
+  ];
+
   function buildCandidates(el) {
     const list = [];
 
@@ -107,24 +128,32 @@
     const name = el.getAttribute('name');
     if (name) list.push({ kind: 'name', priority: 3, selector: `${el.tagName.toLowerCase()}[name="${cssEscape(name)}"]` });
 
-    // 4/5. role + текст и видимый текст (с нормализацией, п. 4.2)
+    // 4. тултип-атрибуты с триггера (этап 5a)
+    for (const attr of TOOLTIP_ATTRS) {
+      const v = el.getAttribute(attr);
+      if (v && norm(v)) {
+        list.push({ kind: 'tooltip', priority: 4, attr, selector: `[${attr}="${cssEscape(v)}"]`, text_norm: norm(v) });
+      }
+    }
+
+    // 5/6. role + текст и видимый текст (с нормализацией, п. 4.2)
     const role = el.getAttribute('role');
     const raw = (el.innerText || el.textContent || '').trim();
     const nrm = norm(raw);
     if (nrm && nrm.length <= 60) {
-      if (role) list.push({ kind: 'role_text', priority: 4, role, text_raw: raw, text_norm: nrm });
-      list.push({ kind: 'text', priority: 5, tag: el.tagName.toLowerCase(), text_raw: raw, text_norm: nrm });
+      if (role) list.push({ kind: 'role_text', priority: 5, role, text_raw: raw, text_norm: nrm });
+      list.push({ kind: 'text', priority: 6, tag: el.tagName.toLowerCase(), text_raw: raw, text_norm: nrm });
     }
 
-    // 6. тег + стабильные классы
+    // 7. тег + стабильные классы
     const stable = [...el.classList].filter(isStableClass).slice(0, 3);
     if (stable.length) {
-      list.push({ kind: 'css', priority: 6, selector: el.tagName.toLowerCase() + '.' + stable.map(cssEscape).join('.') });
+      list.push({ kind: 'css', priority: 7, selector: el.tagName.toLowerCase() + '.' + stable.map(cssEscape).join('.') });
     }
 
-    // 7. fallback: путь и xpath
-    list.push({ kind: 'css-path', priority: 7, selector: cssPath(el) });
-    list.push({ kind: 'xpath', priority: 7, selector: 'xpath:' + xPath(el) });
+    // 8. fallback: путь и xpath
+    list.push({ kind: 'css-path', priority: 8, selector: cssPath(el) });
+    list.push({ kind: 'xpath', priority: 8, selector: 'xpath:' + xPath(el) });
 
     return list;
   }
@@ -414,6 +443,30 @@
     return actual === norm(assert.text_norm || assert.text || '');
   }
 
+  // Поиск текста тултип-портала (assert-тултип, этап 5a): портал — для проверки, не идентификации
+  function visibleTooltipText() {
+    for (const sel of TOOLTIP_PORTAL_SELECTORS) {
+      for (const el of document.querySelectorAll(sel)) {
+        const t = norm(el.innerText || el.textContent);
+        if (t && el.offsetHeight > 0) return { raw: (el.innerText || el.textContent || '').trim(), norm: t };
+      }
+    }
+    return null;
+  }
+
+  async function waitTooltip(expected_norm, timeoutMs) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() <= deadline) {
+      const tip = visibleTooltipText();
+      if (tip) {
+        if (!expected_norm || tip.norm === expected_norm) return tip;
+        // Портал есть, но текст другой — продолжаем ждать (тултип может перерисоваться)
+      }
+      await sleep(100);
+    }
+    return null;
+  }
+
   // ---------- плеер: цикл по шагам ----------
 
   async function runStep(step) {
@@ -480,6 +533,24 @@
               step_id: step.step_id,
               status: 'fail',
               reason: 'assert-mismatch',
+              resolve_ms,
+              matched: summarizeCandidate(matched),
+            };
+          }
+          break;
+        }
+        case 'assert_tooltip': {
+          // Этап 5a: наведение → портал до таймаута → сравнение текста
+          doHover(el);
+          const tip = await waitTooltip(
+            step.assert ? step.assert.text_norm : '',
+            (step.timing && step.timing.wait_timeout_ms) || 2000
+          );
+          if (!tip) {
+            return {
+              step_id: step.step_id,
+              status: 'fail',
+              reason: 'tooltip-timeout',
               resolve_ms,
               matched: summarizeCandidate(matched),
             };
@@ -570,6 +641,23 @@
       const raw = (r.el.innerText || r.el.textContent || '').trim();
       sendResponse({ ok: true, text_raw: raw, text_norm: norm(raw) });
       return true;
+    }
+    if (msg.type === 'qa:mark-tooltip') {
+      // Кнопка «Проверить тултип»: наведение на элемент, снять текст портала
+      const r = tryResolve(msg.step);
+      if (!r) {
+        sendResponse({ ok: false, reason: 'element not found' });
+        return true;
+      }
+      doHover(r.el);
+      waitTooltip('', 2000).then((tip) => {
+        if (tip) {
+          sendResponse({ ok: true, text_raw: tip.raw, text_norm: tip.norm });
+        } else {
+          sendResponse({ ok: false, reason: 'tooltip-timeout' });
+        }
+      });
+      return true; // ответ асинхронный
     }
   });
 
