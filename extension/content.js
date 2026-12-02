@@ -243,7 +243,7 @@
   // ---------- цепочки меню (этап 5b, п. 6.3) ----------
 
   const CHAIN_WINDOW_MS = 2500; // «окно ожидания» между шагами цепочки
-  let chain = null; // { group_id, node, selector, expires_at }
+  let chain = null; // { group_id, node, selector, created_at, expires_at }
 
   // Первый новый узел, похожий на контейнер меню/дропдауна (fallback «первый новый узел рядом с триггером»)
   function detectContainer(addedNodes) {
@@ -258,20 +258,42 @@
     return null;
   }
 
+  // Постоянный наблюдатель на время записи: ловит контейнеры, открытые и кликом,
+  // и набором текста (слэш-меню в редакторе, п. 6.4 — там триггер не клик)
+  const chainObserver = new MutationObserver((mutations) => {
+    if (!recording || playing) return;
+    if (chain && Date.now() < chain.expires_at) return; // цепочка активна — не ищем новую
+    const container = detectContainer(mutations.flatMap((m) => [...m.addedNodes]));
+    if (container) {
+      chain = {
+        group_id: crypto.randomUUID(),
+        node: container,
+        selector: cssPath(container),
+        created_at: Date.now(),
+        expires_at: Date.now() + CHAIN_WINDOW_MS,
+      };
+    }
+  });
+  chainObserver.observe(document.body, { childList: true, subtree: true });
+
   // ---------- запись кликов (этап 1) + автотайминги (п. 6.5) + цепочки (п. 6.3) ----------
 
   function recordClick(event) {
     if (!recording || playing) return;
 
     flushInput(); // клик — завершающее действие для накопленного ввода
+    // Клик вне зоны редактора тоже завершает накопление в contenteditable (п. 6.4)
+    const zone = editableZone(event.target);
+    if (!zone || (editableBuffer && zone !== editableBuffer.el)) flushEditable();
 
+    const clickedAt = Date.now();
     const el = interactiveElement(event.target);
     if (!el) return;
 
     // Клик внутри открытого контейнера в окне ожидания → шаг цепочки (п. 6.3)
     let inChain = false;
     if (chain) {
-      if (Date.now() < chain.expires_at && chain.node.contains(el)) {
+      if (clickedAt < chain.expires_at && chain.node.contains(el)) {
         inChain = true;
       } else {
         chain = null; // клик мимо или окно истекло — цепочка закрыта
@@ -298,31 +320,25 @@
     const t0 = performance.now();
     let sent = false;
     const send = () => {
-      if (!sent) {
-        sent = true;
-        sendStep(step);
+      if (sent) return;
+      sent = true;
+      // Клик открыл контейнер (его поймал постоянный наблюдатель) → шаг-триггер в группу (п. 6.3)
+      if (
+        !inChain &&
+        chain &&
+        chain.node &&
+        chain.created_at >= clickedAt - 100 &&
+        chain.created_at <= clickedAt + 2000
+      ) {
+        step.group_id = chain.group_id;
+        chain.expires_at = Date.now() + CHAIN_WINDOW_MS;
       }
+      sendStep(step);
     };
-    const obs = new MutationObserver((mutations) => {
+    const obs = new MutationObserver(() => {
       const rrt = Math.round(performance.now() - t0);
       step.timing.recorded_response_time_ms = rrt;
       step.timing.wait_timeout_ms = Math.min(10000, Math.max(1000, rrt * 5));
-
-      // Клик открыл новый контейнер? Запоминаем цепочку; шаг-триггер получает group_id
-      if (!inChain) {
-        const added = mutations.flatMap((m) => [...m.addedNodes]);
-        const container = detectContainer(added);
-        if (container) {
-          chain = {
-            group_id: crypto.randomUUID(),
-            node: container,
-            selector: cssPath(container),
-            expires_at: Date.now() + CHAIN_WINDOW_MS,
-          };
-          step.group_id = chain.group_id;
-        }
-      }
-
       obs.disconnect();
       send();
     });
@@ -384,6 +400,74 @@
     if (!recording || playing) return;
     if (!isPlainField(e.target)) return;
     if (pendingInput === e.target) flushInput();
+  }, true);
+
+  // ---------- запись ввода в contenteditable (этап 5c, п. 6.4; TipTap/ProseMirror п. 1.2) ----------
+
+  let editableBuffer = null; // { el, text, startedAt }
+  let editableTimer = null;
+
+  function editableZone(el) {
+    return el instanceof Element ? el.closest('[contenteditable="true"]') : null;
+  }
+
+  function flushEditable() {
+    if (!editableBuffer) return;
+    clearTimeout(editableTimer);
+    const buf = editableBuffer;
+    editableBuffer = null;
+    if (buf.text) emitEditableStep(buf.el, buf.text, buf.startedAt);
+  }
+
+  // Один шаг на накопленный текст (не N шагов на символ, п. 6.4)
+  function emitEditableStep(el, text, startedAt) {
+    const step = baseStep(el, {
+      action: 'input',
+      context: 'contenteditable',
+      value: text,
+      human_label: `Ввод в редакторе «${norm(text).slice(0, 40)}»`,
+    });
+    // Триггер слэш-меню: цепочка открылась этим вводом → шаг в группу (п. 6.4)
+    if (chain && chain.node && chain.created_at >= startedAt - 300) {
+      step.group_id = chain.group_id;
+      chain.expires_at = Date.now() + CHAIN_WINDOW_MS;
+    }
+    sendStep(step);
+  }
+
+  // Enter — завершающее действие: flush текста + отдельный шаг (воспроизводится как insertParagraph)
+  function emitEnterStep(el) {
+    const step = baseStep(el, {
+      action: 'input',
+      context: 'contenteditable',
+      value: '\n',
+      human_label: 'Enter в редакторе',
+    });
+    sendStep(step);
+  }
+
+  document.addEventListener('beforeinput', (e) => {
+    if (!recording || playing) return;
+    const zone = editableZone(e.target);
+    if (!zone) return;
+    if (e.inputType === 'insertText' && e.data) {
+      if (!editableBuffer || editableBuffer.el !== zone) {
+        flushEditable();
+        editableBuffer = { el: zone, text: '', startedAt: Date.now() };
+      }
+      editableBuffer.text += e.data;
+      clearTimeout(editableTimer);
+      editableTimer = setTimeout(flushEditable, 800); // накопление до паузы ~800 мс
+    } else if (e.inputType === 'insertParagraph') {
+      flushEditable();
+      emitEnterStep(zone);
+    }
+  }, true);
+
+  // Потеря фокуса — завершающее действие для буфера редактора
+  document.addEventListener('focusout', () => {
+    if (!recording || playing) return;
+    flushEditable();
   }, true);
 
   // ---------- плеер: резолв (п. 7.2b) ----------
@@ -492,6 +576,18 @@
     el.dispatchEvent(new Event('change', { bubbles: true }));
   }
 
+  // Ввод в contenteditable по итогам прототипа 0.5 (п. 7.2c):
+  // текст — execCommand('insertText'), Enter — execCommand('insertParagraph');
+  // синтетические keydown редактор игнорирует
+  function doEditableInput(el, value) {
+    el.focus();
+    if (value === '\n') {
+      document.execCommand('insertParagraph');
+    } else {
+      document.execCommand('insertText', false, value);
+    }
+  }
+
   function doAssert(el, assert) {
     const actual = norm(el.innerText || el.textContent);
     return actual === norm(assert.text_norm || assert.text || '');
@@ -575,7 +671,11 @@
           break;
         case 'input':
         case 'type':
-          doInput(el, step.value || '');
+          if (step.context === 'contenteditable') {
+            doEditableInput(el, step.value || '');
+          } else {
+            doInput(el, step.value || '');
+          }
           break;
         case 'wait':
           await sleep((step.timing && step.timing.post_action_delay_ms) || timeout);
